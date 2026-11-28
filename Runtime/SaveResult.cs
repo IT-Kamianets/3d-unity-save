@@ -13,6 +13,11 @@ namespace ITKamianets.Engine.Save
 		UnsupportedVersion,
 		/// <summary>The file could not be read or written (permissions, disk).</summary>
 		IoError,
+		/// <summary>
+		/// The file is a good save, but its payload does not fit the type asked for, or the migration failed. The file is left
+		/// where it is (a fixed game version can still read it); <see cref="SaveResult{T}.Message"/> says why.
+		/// </summary>
+		PayloadMismatch,
 	}
 
 	/// <summary>A save read: always check <see cref="Status"/>; <see cref="Value"/> is only set for <see cref="SaveStatus.Ok"/>.</summary>

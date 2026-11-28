@@ -60,10 +60,17 @@ namespace ITKamianets.Engine.Save
 				};
 				var path = PathFor(slot);
 				var temp = path + ".tmp";
-				File.WriteAllText(temp, envelope.ToString(Formatting.Indented));
-				if (_keepBackup && File.Exists(path) && IsReadable(path)) File.Copy(path, BackupPathFor(slot), true);
-				if (File.Exists(path)) File.Replace(temp, path, null);
-				else File.Move(temp, path);
+				WriteDurably(temp, envelope.ToString(Formatting.Indented));
+				if (File.Exists(path))
+				{
+					// The swap itself keeps the previous good save as the backup, in the same step.
+					var backup = _keepBackup && IsReadable(path) ? BackupPathFor(slot) : null;
+					File.Replace(temp, path, backup);
+				}
+				else
+				{
+					File.Move(temp, path);
+				}
 				return SaveStatus.Ok;
 			}
 			catch (Exception e)
@@ -88,9 +95,32 @@ namespace ITKamianets.Engine.Save
 		public SaveResult<T> LoadBackup<T>(string slot, int currentPayloadVersion = 1, Func<JToken, int, T> migrate = null)
 			=> Read(BackupPathFor(slot), currentPayloadVersion, migrate, false);
 
+		/// <summary>Writes the text and flushes it to the disk itself, not only to the OS cache, before the file is swapped in.</summary>
+		static void WriteDurably(string path, string text)
+		{
+			var bytes = new System.Text.UTF8Encoding(false).GetBytes(text);
+			using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+			{
+				stream.Write(bytes, 0, bytes.Length);
+				stream.Flush(true);
+			}
+		}
+
+		/// <summary>Parses JSON without turning date-like strings into dates: a payload string stays exactly what the game saved.</summary>
+		static JToken ParseExact(string text)
+		{
+			using (var reader = new JsonTextReader(new StringReader(text)) { DateParseHandling = DateParseHandling.None, FloatParseHandling = FloatParseHandling.Double })
+			{
+				var token = JToken.ReadFrom(reader);
+				// Trailing content after the envelope means the file is damaged.
+				if (reader.Read() && reader.TokenType != JsonToken.Comment) throw new JsonReaderException("unexpected content after the save");
+				return token;
+			}
+		}
+
 		static bool IsReadable(string path)
 		{
-			try { return JObject.Parse(File.ReadAllText(path))["payload"] != null; }
+			try { return ParseExact(File.ReadAllText(path)) is JObject envelope && envelope["payload"] != null; }
 			catch (Exception) { return false; }
 		}
 
@@ -102,16 +132,28 @@ namespace ITKamianets.Engine.Save
 			try { text = File.ReadAllText(path); }
 			catch (Exception e) { return new SaveResult<T>(SaveStatus.IoError, default, e.Message); }
 
+			// First the envelope: if it cannot be read, the file is damaged.
+			JToken payload;
+			int version;
 			try
 			{
-				var envelope = JObject.Parse(text);
+				if (!(ParseExact(text) is JObject envelope)) throw new JsonException("the save is not an object");
 				var schema = (int?)envelope["schemaVersion"] ?? 0;
-				var version = (int?)envelope["payloadVersion"] ?? 1;
+				version = (int?)envelope["payloadVersion"] ?? 1;
 				if (schema > SchemaVersion || version > currentPayloadVersion)
 					return new SaveResult<T>(SaveStatus.UnsupportedVersion, default, $"saved by a newer version (schema {schema}, payload {version})");
-				var payload = envelope["payload"];
+				payload = envelope["payload"];
 				if (payload == null) throw new JsonException("no payload");
+			}
+			catch (Exception e)
+			{
+				if (setAsideWhenCorrupt) KeepCorrupt(path);
+				return new SaveResult<T>(SaveStatus.Corrupt, default, e.Message);
+			}
 
+			// Then the game's payload: the file is fine, so whatever goes wrong here leaves it in place. Load never throws.
+			try
+			{
 				if (version < currentPayloadVersion)
 				{
 					if (migrate == null) return new SaveResult<T>(SaveStatus.UnsupportedVersion, default, $"payload version {version} needs a migration");
@@ -119,10 +161,9 @@ namespace ITKamianets.Engine.Save
 				}
 				return new SaveResult<T>(SaveStatus.Ok, payload.ToObject<T>());
 			}
-			catch (Exception e) when (e is JsonException || e is FormatException || e is InvalidCastException)
+			catch (Exception e)
 			{
-				if (setAsideWhenCorrupt) KeepCorrupt(path);
-				return new SaveResult<T>(SaveStatus.Corrupt, default, e.Message);
+				return new SaveResult<T>(SaveStatus.PayloadMismatch, default, e.Message);
 			}
 		}
 
