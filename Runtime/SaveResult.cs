@@ -18,6 +18,11 @@ namespace ITKamianets.Engine.Save
 		/// where it is (a fixed game version can still read it); <see cref="SaveResult{T}.Message"/> says why.
 		/// </summary>
 		PayloadMismatch,
+		/// <summary>
+		/// The slot name is not safe as a file name (a path, "../x"), or the file belongs to another game. Nothing was read or
+		/// written, and the file is left where it is.
+		/// </summary>
+		InvalidId,
 	}
 
 	/// <summary>A save read: always check <see cref="Status"/>; <see cref="Value"/> is only set for <see cref="SaveStatus.Ok"/>.</summary>

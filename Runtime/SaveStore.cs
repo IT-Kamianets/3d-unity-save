@@ -27,10 +27,35 @@ namespace ITKamianets.Engine.Save
 		public SaveStore(string gameId, string rootDirectory = null, bool keepBackup = false)
 		{
 			_keepBackup = keepBackup;
-			if (string.IsNullOrWhiteSpace(gameId)) throw new ArgumentException("gameId is required", nameof(gameId));
+			if (!IsValidGameId(gameId)) throw new ArgumentException("gameId must match ^[a-z0-9][a-z0-9-]*$ (3d-save-schema), for example hippodrome", nameof(gameId));
 			GameId = gameId;
 			_directory = Path.Combine(rootDirectory ?? Application.persistentDataPath, gameId);
 		}
+
+		/// <summary>A game id as 3d-save-schema allows it: lowercase letters, digits and dashes, starting with a letter or digit.</summary>
+		public static bool IsValidGameId(string gameId)
+		{
+			if (string.IsNullOrEmpty(gameId) || gameId.Length > 64) return false;
+			if (!IsLowerOrDigit(gameId[0])) return false;
+			foreach (var c in gameId)
+				if (!IsLowerOrDigit(c) && c != '-') return false;
+			return true;
+		}
+
+		/// <summary>
+		/// A slot name that is safe as a file name: letters, digits, '.', '_' and '-', starting with a letter or digit, at most 64
+		/// characters, no "..". Anything else (a path, "../x") is refused.
+		/// </summary>
+		public static bool IsValidSlot(string slot)
+		{
+			if (string.IsNullOrEmpty(slot) || slot.Length > 64 || slot.Contains("..")) return false;
+			if (!char.IsLetterOrDigit(slot[0]) || slot[0] > 127) return false;
+			foreach (var c in slot)
+				if (c > 127 || !(char.IsLetterOrDigit(c) || c == '.' || c == '_' || c == '-')) return false;
+			return !slot.EndsWith(".backup", StringComparison.OrdinalIgnoreCase);
+		}
+
+		static bool IsLowerOrDigit(char c) => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
 
 		public string PathFor(string slot) => Path.Combine(_directory, slot + ".json");
 
@@ -46,8 +71,22 @@ namespace ITKamianets.Engine.Save
 		/// <param name="payloadVersion">Version of the game's own payload; raise it when its shape changes.</param>
 		public SaveStatus Save<T>(string slot, T payload, int payloadVersion = 1)
 		{
+			if (!IsValidSlot(slot))
+			{
+				Debug.LogWarning($"[Save] '{slot}' is not a valid slot name.");
+				return SaveStatus.InvalidId;
+			}
+
 			try
 			{
+				// The schema's payload is an object: a number or a list on its own is the game's mistake, not a save.
+				var payloadToken = payload == null ? new JObject() : JToken.FromObject(payload);
+				if (!(payloadToken is JObject))
+				{
+					Debug.LogWarning($"[Save] slot '{slot}': the payload must be an object, not {payloadToken.Type}.");
+					return SaveStatus.PayloadMismatch;
+				}
+
 				Directory.CreateDirectory(_directory);
 				var envelope = new JObject
 				{
@@ -56,7 +95,7 @@ namespace ITKamianets.Engine.Save
 					["slotId"] = slot,
 					["savedAt"] = DateTime.UtcNow.ToString("o"),
 					["payloadVersion"] = payloadVersion,
-					["payload"] = payload == null ? new JObject() : JToken.FromObject(payload),
+					["payload"] = payloadToken,
 				};
 				var path = PathFor(slot);
 				var temp = path + ".tmp";
@@ -86,14 +125,14 @@ namespace ITKamianets.Engine.Save
 		/// An unreadable file is renamed aside, never deleted.
 		/// </summary>
 		public SaveResult<T> Load<T>(string slot, int currentPayloadVersion = 1, Func<JToken, int, T> migrate = null)
-			=> Read(PathFor(slot), currentPayloadVersion, migrate, true);
+			=> IsValidSlot(slot) ? Read(PathFor(slot), GameId, currentPayloadVersion, migrate, true) : new SaveResult<T>(SaveStatus.InvalidId, default, "not a valid slot name");
 
 		/// <summary>
 		/// Reads the backup of a slot (the save before the last one, needs <c>keepBackup</c>). A damaged backup is reported as
 		/// <see cref="SaveStatus.Corrupt"/> and left where it is.
 		/// </summary>
 		public SaveResult<T> LoadBackup<T>(string slot, int currentPayloadVersion = 1, Func<JToken, int, T> migrate = null)
-			=> Read(BackupPathFor(slot), currentPayloadVersion, migrate, false);
+			=> IsValidSlot(slot) ? Read(BackupPathFor(slot), GameId, currentPayloadVersion, migrate, false) : new SaveResult<T>(SaveStatus.InvalidId, default, "not a valid slot name");
 
 		/// <summary>Writes the text and flushes it to the disk itself, not only to the OS cache, before the file is swapped in.</summary>
 		static void WriteDurably(string path, string text)
@@ -124,7 +163,7 @@ namespace ITKamianets.Engine.Save
 			catch (Exception) { return false; }
 		}
 
-		static SaveResult<T> Read<T>(string path, int currentPayloadVersion, Func<JToken, int, T> migrate, bool setAsideWhenCorrupt)
+		static SaveResult<T> Read<T>(string path, string gameId, int currentPayloadVersion, Func<JToken, int, T> migrate, bool setAsideWhenCorrupt)
 		{
 			if (!File.Exists(path)) return new SaveResult<T>(SaveStatus.NotFound, default);
 
@@ -138,12 +177,19 @@ namespace ITKamianets.Engine.Save
 			try
 			{
 				if (!(ParseExact(text) is JObject envelope)) throw new JsonException("the save is not an object");
-				var schema = (int?)envelope["schemaVersion"] ?? 0;
+				if (envelope["schemaVersion"] == null) throw new JsonException("no schemaVersion");
+				var schema = (int)envelope["schemaVersion"];
 				version = (int?)envelope["payloadVersion"] ?? 1;
 				if (schema > SchemaVersion || version > currentPayloadVersion)
 					return new SaveResult<T>(SaveStatus.UnsupportedVersion, default, $"saved by a newer version (schema {schema}, payload {version})");
+				// A save of another game (a file copied into the wrong folder) is left where it is.
+				var savedGame = envelope["gameId"]?.Type == JTokenType.String ? (string)envelope["gameId"] : null;
+				if (savedGame != null && savedGame != gameId)
+					return new SaveResult<T>(SaveStatus.InvalidId, default, $"saved by another game ({savedGame})");
 				payload = envelope["payload"];
 				if (payload == null) throw new JsonException("no payload");
+				if (!(payload is JObject))
+					return new SaveResult<T>(SaveStatus.PayloadMismatch, default, $"the payload is {payload.Type}, not an object");
 			}
 			catch (Exception e)
 			{
@@ -169,6 +215,7 @@ namespace ITKamianets.Engine.Save
 
 		public void Delete(string slot)
 		{
+			if (!IsValidSlot(slot)) return;
 			var path = PathFor(slot);
 			if (File.Exists(path)) File.Delete(path);
 			var backup = BackupPathFor(slot);
