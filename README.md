@@ -2,6 +2,26 @@
 
 Local save files for Unity games on the IT Kamianets 3D Engine: one versioned JSON file per slot, written safely, with a clear answer when a save is missing, damaged or from a newer version.
 
+### Install
+
+In Unity open Window > Package Manager > + > Add package from git URL and enter the URL with the version tag:
+
+```text
+https://github.com/IT-Kamianets/3d-unity-save.git#v<version>
+```
+
+or add it to `Packages/manifest.json` of the game (pin a tag, never a branch):
+
+```json
+{
+  "dependencies": {
+    "com.itkamianets.3d-unity-save": "https://github.com/IT-Kamianets/3d-unity-save.git#v0.2.0"
+  }
+}
+```
+
+The versions are the tags `v0.2.0`, `v0.3.0` and so on, listed on the [releases page](https://github.com/IT-Kamianets/3d-unity-save/releases) with their changelog. Unity needs 6000.6 or newer.
+
 ### Logic
 
 `SaveStore` belongs to one game (`new SaveStore("hippodrome")`) and keeps its slots as `<persistent data path>/<gameId>/<slot>.json`.
