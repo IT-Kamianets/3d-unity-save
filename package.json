@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "displayName": "Unity Save",
   "description": "Versioned local JSON save files for games: one slot per file under the persistent data path, written safely, with a controlled result for a missing, corrupt or newer save. The save envelope follows 3d-save-schema; the game owns its payload.",
-  "unity": "6000.6",
+  "unity": "6000.7",
   "dependencies": {
     "com.unity.nuget.newtonsoft-json": "3.2.2"
   },

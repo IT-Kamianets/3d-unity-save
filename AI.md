@@ -4,7 +4,7 @@
 slot under the persistent data path, written safely, with a controlled result for a missing, corrupt or newer
 save. The file is an envelope that follows `3d-save-schema`; the game owns the payload and this package never
 looks inside it. No game rules, no cloud, no accounts. Namespace `ITKamianets.Engine.Save`, assembly
-`ITKamianets.Engine.Save` (Runtime; no Editor assembly). Unity 6000.6. Version in `package.json`. Dependency:
+`ITKamianets.Engine.Save` (Runtime; no Editor assembly). Unity 6000.7. Version in `package.json`. Dependency:
 `com.unity.nuget.newtonsoft-json`.
 
 ## Public API by file
@@ -45,7 +45,7 @@ looks inside it. No game rules, no cloud, no accounts. Namespace `ITKamianets.En
 ## Verification honesty
 
 CI does not run Unity (no license): C# is not compiled and `Tests/` do not run there. CI checks the changeset,
-`package.json`, the `.meta` pairs and the release step. Compile and run the Test Runner (EditMode) in Unity 6000.6
+`package.json`, the `.meta` pairs and the release step. Compile and run the Test Runner (EditMode) in Unity 6000.7
 before opening a pull request and say so in it.
 
 ## Releasing
